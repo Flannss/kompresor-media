@@ -23,6 +23,7 @@ export function App() {
   const queueLimits = useMediaStore((s) => s.queueLimits);
   const queueLimitNotice = useMediaStore((s) => s.queueLimitNotice);
   const avifSupported = useMediaStore((s) => s.avifSupported);
+  const webpSupported = useMediaStore((s) => s.webpSupported);
   const batchRunning = useMediaStore((s) => s.batchRunning);
   const batchCompleted = useMediaStore((s) => s.batchCompleted);
   const batchTotal = useMediaStore((s) => s.batchTotal);
@@ -50,6 +51,7 @@ export function App() {
   const videoProcessResult = useMediaStore((s) => s.videoProcessResult);
   const processedVideoUrl = useMediaStore((s) => s.processedVideoUrl);
   const videoProcessError = useMediaStore((s) => s.videoProcessError);
+  const videoNeedsReprocess = useMediaStore((s) => s.videoNeedsReprocess);
 
   const initCapabilities = useMediaStore((s) => s.initCapabilities);
   const addMediaFiles = useMediaStore((s) => s.addMediaFiles);
@@ -276,6 +278,7 @@ export function App() {
               objectUrl={objectUrl}
               selectedPresetId={selectedPresetId}
               avifSupported={avifSupported}
+              webpSupported={webpSupported}
               imageEdit={imageEdit}
               canUndoPhoto={canUndoPhoto}
               canRedoPhoto={canRedoPhoto}
@@ -290,6 +293,7 @@ export function App() {
               videoProcessResult={videoProcessResult}
               processedVideoUrl={processedVideoUrl}
               videoProcessError={videoProcessError}
+              videoNeedsReprocess={videoNeedsReprocess}
               onSelectPreset={setPreset}
               onUpdateImageEdit={updateImageEdit}
               onCommitPhotoSnapshot={commitCurrentPhotoSnapshot}

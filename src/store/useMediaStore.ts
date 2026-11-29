@@ -17,6 +17,7 @@ import type {
 import {
   generateBaseThumbnail,
   probeAvifEncodeSupport,
+  probeWebpEncodeSupport,
   processImage,
 } from '../engines/image/imageEngineClient';
 import { VideoCancelledError } from '../engines/video/videoErrors';
@@ -60,6 +61,7 @@ export interface QueueItem {
   processSeq: number;
   editGeneration?: number;
   renderedFullResGeneration?: number | null;
+  videoNeedsReprocess?: boolean;
 }
 
 const MAX_HISTORY_ENTRIES = 30;
@@ -179,6 +181,7 @@ export interface MediaStoreState {
   queueLimits: AdaptiveQueueLimits;
   queueLimitNotice: string | null;
   avifSupported: boolean;
+  webpSupported: boolean;
   batchRunning: boolean;
   batchCompleted: number;
   batchTotal: number;
@@ -210,6 +213,7 @@ export interface MediaStoreState {
   videoProcessResult: VideoProcessResult | null;
   processedVideoUrl: string | null;
   videoProcessError: string | null;
+  videoNeedsReprocess: boolean;
 
   initCapabilities: () => Promise<void>;
   addMediaFiles: (files: File[], options?: { replace?: boolean }) => Promise<void>;
@@ -285,6 +289,7 @@ function deriveMirroredActiveState(
       videoProcessResult: null,
       processedVideoUrl: null,
       videoProcessError: null,
+      videoNeedsReprocess: false,
     };
   }
 
@@ -330,6 +335,7 @@ function deriveMirroredActiveState(
     videoProcessResult: active.videoResult,
     processedVideoUrl: !isImg ? active.outputUrl : null,
     videoProcessError: !isImg ? active.errorMessage : null,
+    videoNeedsReprocess: !isImg ? Boolean(active.videoNeedsReprocess) : false,
   };
 }
 
@@ -597,6 +603,7 @@ async function processVideoItem(
       status: 'done',
       progress: 100,
       videoResult: result,
+      videoNeedsReprocess: false,
       outputUrl: nextUrl,
       errorMessage: null,
     }));
@@ -652,6 +659,7 @@ export const useMediaStore = create<MediaStoreState>((set, get) => ({
   queueLimits: getAdaptiveQueueLimits(),
   queueLimitNotice: null,
   avifSupported: false,
+  webpSupported: true,
   batchRunning: false,
   batchCompleted: 0,
   batchTotal: 0,
@@ -682,6 +690,7 @@ export const useMediaStore = create<MediaStoreState>((set, get) => ({
   videoProcessResult: null,
   processedVideoUrl: null,
   videoProcessError: null,
+  videoNeedsReprocess: false,
 
   initCapabilities: async () => {
     const profile = getDeviceProfile();
@@ -689,8 +698,11 @@ export const useMediaStore = create<MediaStoreState>((set, get) => ({
     if (typeof document !== 'undefined') {
       document.documentElement.dataset.glassLite = profile.useGlassLite ? 'true' : 'false';
     }
-    const avifSupported = await probeAvifEncodeSupport();
-    set({ deviceProfile: profile, queueLimits: limits, avifSupported });
+    const [avifSupported, webpSupported] = await Promise.all([
+      probeAvifEncodeSupport(),
+      probeWebpEncodeSupport(),
+    ]);
+    set({ deviceProfile: profile, queueLimits: limits, avifSupported, webpSupported });
   },
 
   clearLimitNotice: () => {
@@ -810,6 +822,7 @@ export const useMediaStore = create<MediaStoreState>((set, get) => ({
           processSeq: 0,
           editGeneration: 0,
           renderedFullResGeneration: null,
+          videoNeedsReprocess: false,
         });
 
         totalCount += 1;
@@ -1026,6 +1039,7 @@ export const useMediaStore = create<MediaStoreState>((set, get) => ({
         ...it,
         selectedPresetId: presetId,
         videoEdit: nextVideo,
+        videoNeedsReprocess: Boolean(it.videoResult),
       }));
       return;
     }
@@ -1127,6 +1141,7 @@ export const useMediaStore = create<MediaStoreState>((set, get) => ({
           selectedPresetId: active.selectedPresetId,
           videoEdit: cloned,
           status: it.videoResult ? ('ready' as const) : it.status,
+          videoNeedsReprocess: Boolean(it.videoResult),
         };
       });
       return {
@@ -1575,22 +1590,37 @@ export const useMediaStore = create<MediaStoreState>((set, get) => ({
               : 'original';
     }
 
-    const switchedToCustom =
-      sanitizedPatch.qualityTier !== undefined ||
-      sanitizedPatch.maxHeightPx !== undefined ||
-      sanitizedPatch.targetResolution !== undefined ||
-      sanitizedPatch.outputFormat !== undefined ||
-      sanitizedPatch.fpsCap !== undefined;
+    const isLongVideoProfileSwitch =
+      sanitizedPatch.presetId === 'long-video' ||
+      (sanitizedPatch.longVideoProfile !== undefined && sanitizedPatch.targetBitrateBps !== undefined);
 
-    const qualityParams = sanitizedPatch.qualityTier
-      ? resolveCustomVideoParams(sanitizedPatch.qualityTier)
-      : {};
+    const switchedToCustom =
+      !isLongVideoProfileSwitch &&
+      (sanitizedPatch.qualityTier !== undefined ||
+        sanitizedPatch.maxHeightPx !== undefined ||
+        sanitizedPatch.targetResolution !== undefined ||
+        sanitizedPatch.outputFormat !== undefined ||
+        sanitizedPatch.fpsCap !== undefined);
+
+    const qualityParams: Partial<ReturnType<typeof resolveCustomVideoParams>> =
+      !isLongVideoProfileSwitch &&
+      sanitizedPatch.qualityTier !== undefined &&
+      sanitizedPatch.targetBitrateBps === undefined
+        ? resolveCustomVideoParams(sanitizedPatch.qualityTier)
+        : {};
 
     const cur = active.videoEdit;
+    const syncedAudioBitrateKbps =
+      sanitizedPatch.audio?.bitrateKbps ??
+      sanitizedPatch.audioBitrateKbps ??
+      qualityParams.audioBitrateKbps ??
+      cur.audio.bitrateKbps;
+
     const nextVideoEdit: VideoEditState = {
       ...cur,
       ...sanitizedPatch,
       ...qualityParams,
+      audioBitrateKbps: syncedAudioBitrateKbps,
       enhanceSuite: sanitizedPatch.enhanceSuite
         ? cloneEnhanceSuite(sanitizedPatch.enhanceSuite)
         : cloneEnhanceSuite(cur.enhanceSuite),
@@ -1601,8 +1631,8 @@ export const useMediaStore = create<MediaStoreState>((set, get) => ({
         ? { ...cur.stabilize, ...sanitizedPatch.stabilize }
         : { ...cur.stabilize },
       audio: sanitizedPatch.audio
-        ? { ...cur.audio, ...sanitizedPatch.audio }
-        : { ...cur.audio },
+        ? { ...cur.audio, ...sanitizedPatch.audio, bitrateKbps: syncedAudioBitrateKbps }
+        : { ...cur.audio, bitrateKbps: syncedAudioBitrateKbps },
       subtitle: sanitizedPatch.subtitle
         ? {
           ...cur.subtitle,
@@ -1618,15 +1648,20 @@ export const useMediaStore = create<MediaStoreState>((set, get) => ({
           : sanitizedPatch.audio?.muteAudio !== undefined
             ? sanitizedPatch.audio.muteAudio
             : cur.muteAudio,
-      presetId: switchedToCustom ? 'custom' : cur.presetId,
+      presetId: isLongVideoProfileSwitch ? 'long-video' : switchedToCustom ? 'custom' : cur.presetId,
     };
 
-    const nextPresetId = switchedToCustom ? 'custom' : active.selectedPresetId;
+    const nextPresetId: MediaPresetId = isLongVideoProfileSwitch
+      ? 'long-video'
+      : switchedToCustom
+        ? 'custom'
+        : active.selectedPresetId;
 
     updateItemInStore(get, set, active.id, (it) => ({
       ...it,
       selectedPresetId: nextPresetId,
       videoEdit: nextVideoEdit,
+      videoNeedsReprocess: Boolean(it.videoResult),
     }));
   },
 
@@ -1743,6 +1778,7 @@ export const useMediaStore = create<MediaStoreState>((set, get) => ({
       videoProcessResult: null,
       processedVideoUrl: null,
       videoProcessError: null,
+      videoNeedsReprocess: false,
     }));
   },
 }));

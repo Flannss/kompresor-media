@@ -114,10 +114,11 @@ describe('KM-T016 Turbo Export Speed & Mobile Thermal Safety', () => {
   });
 
   it('calibrates Hardware WebCodecs bitrates accurately and routes FFmpeg exclusively for special filters', () => {
-    expect(resolveHardwareVideoBitrateBps(getMediaPreset('whatsapp-hd').video)).toBe(6_200_000);
-    expect(resolveHardwareVideoBitrateBps(getMediaPreset('whatsapp-status').video)).toBe(4_600_000);
-    expect(resolveHardwareVideoBitrateBps(getMediaPreset('instagram-story').video)).toBe(7_000_000);
-    expect(resolveHardwareVideoBitrateBps(getMediaPreset('tiktok-hd').video)).toBe(7_500_000);
+    expect(resolveHardwareVideoBitrateBps(getMediaPreset('whatsapp-hd').video)).toBe(7_000_000);
+    expect(resolveHardwareVideoBitrateBps(getMediaPreset('whatsapp-status').video)).toBe(4_500_000);
+    expect(resolveHardwareVideoBitrateBps(getMediaPreset('instagram-story').video)).toBe(7_500_000);
+    expect(resolveHardwareVideoBitrateBps(getMediaPreset('tiktok-hd').video)).toBe(8_000_000);
+    expect(resolveHardwareVideoBitrateBps(getMediaPreset('vlog-hd').video)).toBe(8_500_000);
     expect(resolveHardwareVideoBitrateBps(getMediaPreset('web-light').video)).toBe(2_200_000);
 
     // Hardware WebCodecs eligible for standard MP4/MOV + color grade + 1080p clarity

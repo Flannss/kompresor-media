@@ -179,6 +179,7 @@ export interface PhotoControlPanelProps {
   imageProcessResult: ImageProcessResult | null;
   baseThumbnailUrl: string | null;
   avifSupported: boolean;
+  webpSupported?: boolean;
   isCropping: boolean;
   holdOriginalActive: boolean;
   activeTab?: PhotoTabId;
@@ -280,6 +281,7 @@ export function PhotoControlPanel({
   imageProcessResult,
   baseThumbnailUrl,
   avifSupported,
+  webpSupported = true,
   isCropping,
   holdOriginalActive,
   activeTab: controlledTab,
@@ -349,18 +351,12 @@ export function PhotoControlPanel({
   const activeHintToolMeta =
     PRO_PHOTO_TOOL_META.find((t) => t.id === hintToolId) ?? PRO_PHOTO_TOOL_META[0];
 
-  const formatOptions: ReadonlyArray<{ value: ImageOutputFormat; label: string }> = avifSupported
-    ? [
-        { value: 'image/jpeg', label: 'JPG' },
-        { value: 'image/webp', label: 'WebP' },
-        { value: 'image/png', label: 'PNG' },
-        { value: 'image/avif', label: 'AVIF' },
-      ]
-    : [
-        { value: 'image/jpeg', label: 'JPG' },
-        { value: 'image/webp', label: 'WebP' },
-        { value: 'image/png', label: 'PNG' },
-      ];
+  const formatOptions: ReadonlyArray<{ value: ImageOutputFormat; label: string }> = [
+    { value: 'image/jpeg', label: 'JPG' },
+    ...(webpSupported ? [{ value: 'image/webp' as const, label: 'WebP' }] : []),
+    { value: 'image/png', label: 'PNG' },
+    ...(avifSupported ? [{ value: 'image/avif' as const, label: 'AVIF' }] : []),
+  ];
 
   const photoPresets = PHOTO_PRESET_IDS.map((id) => getMediaPreset(id));
 
@@ -438,7 +434,11 @@ export function PhotoControlPanel({
               </span>
               <div
                 className={`mt-2 grid gap-2 ${
-                  formatOptions.length === 4 ? 'grid-cols-4' : 'grid-cols-3'
+                  formatOptions.length === 4
+                    ? 'grid-cols-4'
+                    : formatOptions.length === 3
+                      ? 'grid-cols-3'
+                      : 'grid-cols-2'
                 }`}
               >
                 {formatOptions.map((opt) => {

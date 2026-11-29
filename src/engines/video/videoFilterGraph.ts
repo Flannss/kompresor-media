@@ -348,7 +348,13 @@ export function buildFfmpegArgs(params: {
     ? hasActiveEnhancements(edit.enhanceSuite)
       ? Math.max(18, edit.crf - 2)
       : edit.crf
-    : 19;
+    : Math.min(edit.crf, 15);
+  const effectiveMaxrateKbps = edit.compressEnabled
+    ? edit.maxrateKbps
+    : Math.max(edit.maxrateKbps, edit.targetResolution === '2k' ? 20000 : 16000);
+  const effectiveBufsizeKbps = edit.compressEnabled
+    ? edit.bufsizeKbps
+    : Math.max(edit.bufsizeKbps, effectiveMaxrateKbps * 2);
 
   const args: string[] = [];
 
@@ -437,9 +443,9 @@ export function buildFfmpegArgs(params: {
       '-crf',
       String(crf),
       '-maxrate',
-      `${edit.maxrateKbps}k`,
+      `${effectiveMaxrateKbps}k`,
       '-bufsize',
-      `${edit.bufsizeKbps}k`,
+      `${effectiveBufsizeKbps}k`,
       '-pix_fmt',
       'yuv420p',
       '-colorspace',

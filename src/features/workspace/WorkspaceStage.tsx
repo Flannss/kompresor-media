@@ -34,7 +34,11 @@ import type {
 import { createDefaultEnhanceSuite } from '../../engines/shared/colorGrades';
 import { releaseCanvasSurface } from '../../engines/image/pipelineRunner';
 import { computeRotatedDimensions } from '../../engines/image/pixelOps';
-import { resolveCustomVideoParams } from '../../engines/video/videoPresets';
+import { getEffectiveAudioBitrateKbps } from '../../engines/video/videoFilterGraph';
+import {
+  resolveCustomVideoParams,
+  resolveEffectiveVideoBitrateBps,
+} from '../../engines/video/videoPresets';
 import type { MediaPresetId } from '../../presets/mediaPresets';
 import type { DeviceProfile } from '../../shared/utils/deviceCapability';
 import { handleGlassPointerMove } from '../../shared/utils/glassSheen';
@@ -88,6 +92,7 @@ export interface WorkspaceStageProps {
   objectUrl: string;
   selectedPresetId: MediaPresetId;
   avifSupported: boolean;
+  webpSupported?: boolean;
 
   imageEdit: ImageEditState;
   canUndoPhoto: boolean;
@@ -104,6 +109,7 @@ export interface WorkspaceStageProps {
   videoProcessResult: VideoProcessResult | null;
   processedVideoUrl: string | null;
   videoProcessError: string | null;
+  videoNeedsReprocess?: boolean;
 
   onSelectPreset: (id: MediaPresetId) => void;
   onUpdateImageEdit: (
@@ -170,6 +176,7 @@ export function WorkspaceStage({
   objectUrl,
   selectedPresetId,
   avifSupported,
+  webpSupported = true,
   imageEdit,
   canUndoPhoto,
   canRedoPhoto,
@@ -184,6 +191,7 @@ export function WorkspaceStage({
   videoProcessResult,
   processedVideoUrl,
   videoProcessError,
+  videoNeedsReprocess = false,
   onSelectPreset,
   onUpdateImageEdit,
   onCommitPhotoSnapshot,
@@ -577,7 +585,7 @@ export function WorkspaceStage({
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
-        className={`bg-slate-stage lg:bg-slate-gallery relative flex min-h-0 w-full min-w-0 flex-1 flex-col items-center justify-center px-3 py-3 transition-colors sm:min-h-[50vh] sm:px-7 sm:py-6 md:min-h-[46vh] lg:h-full lg:min-h-0 lg:overflow-hidden lg:px-7 lg:py-4 ${
+        className={`bg-slate-stage lg:bg-slate-gallery relative flex min-h-0 w-full min-w-0 flex-1 flex-col items-center justify-center px-3 py-3 transition-colors sm:min-h-[50vh] sm:px-7 sm:py-6 md:min-h-[46vh] lg:h-full lg:min-h-0 lg:overflow-hidden lg:px-5 lg:py-4 ${
           isDraggingOverStage ? 'ring-2 ring-inset ring-[var(--border-active)]' : ''
         }`}
       >
@@ -678,14 +686,14 @@ export function WorkspaceStage({
           <div
             data-testid="studio-stage-dock"
             onPointerMove={handleGlassPointerMove}
-            className="glass-dynamic-pill my-1 flex min-w-0 max-w-full flex-wrap items-center justify-center gap-2 overflow-hidden rounded-[22px] border px-3 py-2 sm:my-0 sm:rounded-full"
+            className="glass-dynamic-pill my-1 flex min-w-0 max-w-full flex-wrap items-center justify-center gap-1.5 overflow-hidden rounded-[22px] border px-2 py-1.5 sm:my-0 sm:rounded-[24px] min-[1400px]:flex-nowrap min-[1400px]:rounded-full"
           >
             {isImage ? (
               <>
                 <div
                   role="group"
                   aria-label="Zoom Detail"
-                  className="glass-inner-rim relative z-10 inline-flex max-w-full flex-wrap items-center gap-0.5 overflow-hidden rounded-full border p-0.5 text-[11px]"
+                  className="glass-inner-rim relative z-10 inline-flex max-w-full flex-wrap items-center gap-0.5 overflow-hidden rounded-full border p-0.5 text-[10.5px]"
                 >
                   {(
                     [
@@ -700,7 +708,7 @@ export function WorkspaceStage({
                       data-testid={`photo-zoom-${z.id}-btn`}
                       aria-pressed={photoZoom === z.id}
                       onClick={() => setPhotoZoom(z.id)}
-                      className={`min-h-[34px] rounded-full px-2.5 py-1 font-medium tabular-nums ${
+                      className={`min-h-[28px] whitespace-nowrap rounded-full px-1.5 py-0.5 font-medium tabular-nums ${
                         photoZoom === z.id
                           ? 'bg-[var(--accent-primary)] text-[var(--ink-on-accent)]'
                           : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -714,7 +722,7 @@ export function WorkspaceStage({
                   <div
                     role="group"
                     aria-label="Mode Pratinjau Foto"
-                    className="glass-inner-rim relative z-10 inline-flex items-center gap-0.5 rounded-full border p-0.5 text-[11px]"
+                    className="glass-inner-rim relative z-10 inline-flex items-center gap-0.5 rounded-full border p-0.5 text-[10.5px]"
                   >
                     <button
                       type="button"
@@ -724,13 +732,13 @@ export function WorkspaceStage({
                         setShowOriginalPhoto(false);
                         setPhotoViewMode('single');
                       }}
-                      className={`inline-flex min-h-[34px] items-center gap-1 rounded-full px-2.5 py-1 font-medium ${
+                      className={`inline-flex min-h-[28px] whitespace-nowrap items-center gap-1 rounded-full px-2 py-0.5 font-medium ${
                         photoViewMode === 'single'
                           ? 'bg-[var(--accent-primary)] text-[var(--ink-on-accent)]'
                           : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                       }`}
                     >
-                      <ImageIcon className="h-3 w-3" aria-hidden="true" />
+                      <ImageIcon className="h-3 w-3 shrink-0" aria-hidden="true" />
                       <span>Tunggal</span>
                     </button>
 
@@ -743,13 +751,13 @@ export function WorkspaceStage({
                           setShowOriginalPhoto(false);
                           setPhotoViewMode((v) => (v === 'split' ? 'single' : 'split'));
                         }}
-                        className={`inline-flex min-h-[34px] items-center gap-1 rounded-full px-2.5 py-1 font-medium ${
+                        className={`inline-flex min-h-[28px] whitespace-nowrap items-center gap-1 rounded-full px-2 py-0.5 font-medium ${
                           photoViewMode === 'split'
                             ? 'bg-[var(--accent-primary)] text-[var(--ink-on-accent)]'
                             : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                         }`}
                       >
-                        <SlidersHorizontal className="h-3 w-3" aria-hidden="true" />
+                        <SlidersHorizontal className="h-3 w-3 shrink-0" aria-hidden="true" />
                         <span>Geser Belah</span>
                       </button>
                     )}
@@ -764,13 +772,13 @@ export function WorkspaceStage({
                           v === 'side-by-side' ? 'single' : 'side-by-side'
                         );
                       }}
-                      className={`inline-flex min-h-[34px] items-center gap-1 rounded-full px-2.5 py-1 font-medium ${
+                      className={`inline-flex min-h-[28px] whitespace-nowrap items-center gap-1 rounded-full px-2 py-0.5 font-medium ${
                         photoViewMode === 'side-by-side'
                           ? 'bg-[var(--accent-primary)] text-[var(--ink-on-accent)]'
                           : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                       }`}
                     >
-                      <Columns2 className="h-3 w-3" aria-hidden="true" />
+                      <Columns2 className="h-3 w-3 shrink-0" aria-hidden="true" />
                       <span>Sandingkan</span>
                     </button>
                   </div>
@@ -809,82 +817,90 @@ export function WorkspaceStage({
                   <button
                     type="button"
                     data-testid="photo-hold-original-btn"
+                    title="Tekan dan tahan untuk melihat gambar asli"
                     onPointerDown={() => setHoldOriginalMedia(true)}
                     onPointerUp={() => setHoldOriginalMedia(false)}
                     onPointerLeave={() => setHoldOriginalMedia(false)}
                     onPointerCancel={() => setHoldOriginalMedia(false)}
-                    className="relative z-10 inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-all hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] select-none"
+                    className="glass-inner-rim relative z-10 inline-flex min-h-[30px] whitespace-nowrap items-center gap-1 rounded-full border px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] select-none"
                   >
-                    <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Tahan: Asli</span>
+                    <Eye className="h-3 w-3" aria-hidden="true" />
+                    <span>Asli</span>
                   </button>
                 )}
 
-                <span className="relative z-10 h-4 w-px bg-[var(--border-hairline)]" aria-hidden="true" />
-
-                <button
-                  type="button"
-                  data-testid="dock-rotate-btn"
-                  onClick={onRotatePhoto90}
-                  title="Putar 90°"
-                  className="relative z-10 inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-all hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] active:scale-[0.97]"
+                <div
+                  role="group"
+                  aria-label="Alat Geometri dan Riwayat Foto"
+                  className="glass-inner-rim relative z-10 inline-flex items-center gap-0.5 rounded-full border p-0.5"
                 >
-                  <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span className="hidden sm:inline">Putar 90°</span>
-                </button>
+                  <button
+                    type="button"
+                    data-testid="dock-rotate-btn"
+                    onClick={onRotatePhoto90}
+                    aria-label="Putar 90°"
+                    title="Putar 90°"
+                    className="inline-flex h-[28px] w-[28px] items-center justify-center gap-1 rounded-full text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] active:scale-[0.96] 2xl:w-auto 2xl:px-2.5"
+                  >
+                    <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="sr-only 2xl:not-sr-only">Putar 90°</span>
+                  </button>
 
-                <button
-                  type="button"
-                  data-testid="dock-flip-h-btn"
-                  aria-pressed={imageEdit.flipH}
-                  onClick={onFlipH}
-                  title="Balik Horizontal"
-                  className={`relative z-10 inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-2.5 text-xs font-medium transition-all active:scale-[0.97] ${
-                    imageEdit.flipH
-                      ? 'bg-[var(--bg-subtle)] text-[var(--text-primary)] ring-1 ring-[var(--border-strong)]'
-                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  <FlipHorizontal2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span className="hidden sm:inline">Balik H</span>
-                </button>
+                  <button
+                    type="button"
+                    data-testid="dock-flip-h-btn"
+                    aria-pressed={imageEdit.flipH}
+                    onClick={onFlipH}
+                    aria-label="Balik Horizontal"
+                    title="Balik Horizontal"
+                    className={`inline-flex h-[28px] w-[28px] items-center justify-center gap-1 rounded-full text-xs font-medium transition-colors active:scale-[0.96] 2xl:w-auto 2xl:px-2.5 ${
+                      imageEdit.flipH
+                        ? 'bg-[var(--accent-primary)] text-[var(--ink-on-accent)]'
+                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <FlipHorizontal2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="sr-only 2xl:not-sr-only">Balik H</span>
+                  </button>
 
-                <span className="relative z-10 h-4 w-px bg-[var(--border-hairline)]" aria-hidden="true" />
+                  <button
+                    type="button"
+                    data-testid="dock-undo-btn"
+                    disabled={!canUndoPhoto}
+                    onClick={onUndoPhoto}
+                    aria-label="Urungkan (Ctrl+Z)"
+                    title="Urungkan (Ctrl+Z)"
+                    className="inline-flex h-[28px] w-[28px] items-center justify-center gap-1 rounded-full text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] active:scale-[0.96] disabled:pointer-events-none disabled:opacity-40 2xl:w-auto 2xl:px-2.5"
+                  >
+                    <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="sr-only 2xl:not-sr-only">Urungkan</span>
+                  </button>
 
-                <button
-                  type="button"
-                  data-testid="dock-undo-btn"
-                  disabled={!canUndoPhoto}
-                  onClick={onUndoPhoto}
-                  title="Urungkan (Ctrl+Z)"
-                  className="relative z-10 inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-2 text-xs font-medium text-[var(--text-secondary)] transition-all hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40"
-                >
-                  <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span className="hidden md:inline">Urungkan</span>
-                </button>
+                  <button
+                    type="button"
+                    data-testid="dock-redo-btn"
+                    disabled={!canRedoPhoto}
+                    onClick={onRedoPhoto}
+                    aria-label="Ulangi (Ctrl+Shift+Z)"
+                    title="Ulangi (Ctrl+Shift+Z)"
+                    className="inline-flex h-[28px] w-[28px] items-center justify-center gap-1 rounded-full text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] active:scale-[0.96] disabled:pointer-events-none disabled:opacity-40 2xl:w-auto 2xl:px-2.5"
+                  >
+                    <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="sr-only 2xl:not-sr-only">Ulangi</span>
+                  </button>
 
-                <button
-                  type="button"
-                  data-testid="dock-redo-btn"
-                  disabled={!canRedoPhoto}
-                  onClick={onRedoPhoto}
-                  title="Ulangi (Ctrl+Shift+Z)"
-                  className="relative z-10 inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-2 text-xs font-medium text-[var(--text-secondary)] transition-all hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40"
-                >
-                  <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span className="hidden md:inline">Ulangi</span>
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="dock-reset-btn"
-                  onClick={onResetPhoto}
-                  title="Atur ulang editan foto"
-                  className="relative z-10 inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-2 text-xs font-medium text-[var(--text-secondary)] transition-all hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] active:scale-[0.97]"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span className="hidden md:inline">Atur Ulang</span>
-                </button>
+                  <button
+                    type="button"
+                    data-testid="dock-reset-btn"
+                    onClick={onResetPhoto}
+                    aria-label="Atur ulang editan foto"
+                    title="Atur ulang editan foto"
+                    className="inline-flex h-[28px] w-[28px] items-center justify-center gap-1 rounded-full text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] active:scale-[0.96] 2xl:w-auto 2xl:px-2.5"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="sr-only 2xl:not-sr-only">Atur Ulang</span>
+                  </button>
+                </div>
               </>
             ) : (
               <button
@@ -898,34 +914,36 @@ export function WorkspaceStage({
               </button>
             )}
 
-            <span className="relative z-10 h-4 w-px bg-[var(--border-hairline)]" aria-hidden="true" />
+            <span className="relative z-10 hidden h-4 w-px bg-[var(--border-hairline)] min-[1400px]:block" aria-hidden="true" />
 
             {/* Canvas Backdrop Switcher (Video never uses Transparan checkerboard) */}
             <div
               role="group"
               aria-label="Latar Kanvas"
-              className="glass-inner-rim relative z-10 inline-flex flex-wrap items-center gap-0.5 rounded-full border p-0.5 text-[11px]"
+              className="glass-inner-rim relative z-10 inline-flex flex-wrap items-center gap-0.5 rounded-full border p-0.5 text-[10.5px]"
             >
               {(isImage
                 ? ([
-                    { id: 'studio', label: 'Studio' },
-                    { id: 'light', label: 'Terang' },
-                    { id: 'dark', label: 'Gelap' },
-                    { id: 'checker', label: 'Transparan' },
+                    { id: 'studio', label: 'Studio', title: 'Latar Studio' },
+                    { id: 'light', label: 'Terang', title: 'Latar Terang' },
+                    { id: 'dark', label: 'Gelap', title: 'Latar Gelap' },
+                    { id: 'checker', label: 'Catur', title: 'Latar Transparan (Kotak Catur)' },
                   ] as const)
                 : ([
-                    { id: 'studio', label: 'Studio' },
-                    { id: 'light', label: 'Terang' },
-                    { id: 'dark', label: 'Gelap' },
+                    { id: 'studio', label: 'Studio', title: 'Latar Studio' },
+                    { id: 'light', label: 'Terang', title: 'Latar Terang' },
+                    { id: 'dark', label: 'Gelap', title: 'Latar Gelap' },
                   ] as const)
               ).map((bg) => (
                 <button
                   key={bg.id}
                   type="button"
                   data-testid={`backdrop-${bg.id}-btn`}
+                  aria-label={bg.title}
+                  title={bg.title}
                   aria-pressed={backdrop === bg.id}
                   onClick={() => setBackdrop(bg.id)}
-                  className={`min-h-[32px] rounded-full px-2.5 py-1 font-medium ${
+                  className={`min-h-[28px] whitespace-nowrap rounded-full px-1.5 py-0.5 font-medium ${
                     backdrop === bg.id
                       ? 'bg-[var(--accent-primary)] text-[var(--ink-on-accent)]'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -941,7 +959,7 @@ export function WorkspaceStage({
       </section>
 
       {/* Right Inspector Panel: Non-blurred atmospheric surface so inner glass cards never nest backdrop-filter */}
-      <aside className="flex w-full shrink-0 flex-col border-t border-[var(--border-hairline)] bg-[var(--bg-stage)]/72 md:grid md:grid-cols-[minmax(0,1.25fr)_minmax(280px,0.9fr)] md:items-start md:gap-6 md:px-7 md:py-5 md:pb-8 lg:flex lg:h-full lg:min-h-0 lg:w-[420px] xl:w-[448px] lg:flex-col lg:items-stretch lg:gap-0 lg:overflow-hidden lg:border-l lg:border-t-0 lg:p-0">
+      <aside className="flex w-full shrink-0 flex-col border-t border-[var(--border-hairline)] bg-[var(--bg-stage)]/72 md:grid md:grid-cols-[minmax(0,1.25fr)_minmax(280px,0.9fr)] md:items-start md:gap-6 md:px-7 md:py-5 md:pb-8 lg:flex lg:h-full lg:min-h-0 lg:w-[412px] xl:w-[416px] lg:flex-col lg:items-stretch lg:gap-0 lg:overflow-hidden lg:border-l lg:border-t-0 lg:p-0">
         <div className="flex min-w-0 flex-col px-3.5 pt-5 pb-4 sm:px-6 sm:pt-6 md:px-0 md:py-0 lg:min-h-0 lg:flex-1 lg:overflow-hidden">
           <div
             className={`shrink-0 transition-shadow duration-200 lg:border-b lg:border-[var(--glass-border)] lg:bg-[var(--bg-surface-strong)]/88 lg:px-5 lg:pt-4 lg:pb-3.5 ${
@@ -991,6 +1009,7 @@ export function WorkspaceStage({
                   imageProcessResult={imageProcessResult}
                   baseThumbnailUrl={baseThumbnailUrl}
                   avifSupported={avifSupported}
+                  webpSupported={webpSupported}
                   isCropping={isCropping}
                   holdOriginalActive={holdOriginalMedia}
                   activeTab={photoTab}
@@ -1023,6 +1042,7 @@ export function WorkspaceStage({
                   videoProcessResult={videoProcessResult}
                   processedVideoUrl={processedVideoUrl}
                   videoProcessError={videoProcessError}
+                  videoNeedsReprocess={videoNeedsReprocess}
                   capturedFrame={capturedFrame}
                   finishedBatchItems={finishedBatchItems}
                   batchStatusLabel={batchStatusLabel}
@@ -1114,8 +1134,9 @@ export function WorkspaceStage({
 
                       <dt className="text-[var(--text-muted)]">Parameter video</dt>
                       <dd className="text-right font-medium text-[var(--text-primary)]">
-                        CRF {videoEdit.crf} · Bitrate {Math.round(videoEdit.targetBitrateBps / 1000)} kbps ·
-                        Audio {videoEdit.audio.bitrateKbps} kbps
+                        {videoEdit.compressEnabled ? `CRF ${videoEdit.crf}` : 'Arsip Tinggi'} ·{' '}
+                        Bitrate {Math.round(resolveEffectiveVideoBitrateBps(videoEdit) / 1000)} kbps ·
+                        Audio {getEffectiveAudioBitrateKbps(videoEdit)} kbps
                       </dd>
 
                       {videoProcessResult && (
@@ -1172,6 +1193,7 @@ export function WorkspaceStage({
             needsFullResExport={needsFullResExport}
             videoEdit={videoEdit}
             videoProcessResult={videoProcessResult}
+            videoNeedsReprocess={videoNeedsReprocess}
             compactOnDesktop
           />
 
@@ -1205,6 +1227,7 @@ export function WorkspaceStage({
               videoProcessResult={videoProcessResult}
               processedVideoUrl={processedVideoUrl}
               videoProcessError={videoProcessError}
+              videoNeedsReprocess={videoNeedsReprocess}
               finishedBatchItems={finishedBatchItems}
               batchStatusLabel={batchStatusLabel}
               onPrepareAllZipItems={handlePrepareAllZipItems}
@@ -1222,7 +1245,30 @@ export function WorkspaceStage({
         data-testid="mobile-sticky-action-bar"
         className="km-glass-lite sticky bottom-0 z-20 flex items-center gap-2 border-t px-3 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] md:hidden"
       >
-        {activeExportUrl && activeExportName && activeExportBlob && activeExportMime ? (
+        {!isImage && videoNeedsReprocess && videoProcessResult && videoProcessStatus !== 'processing' ? (
+          <>
+            <button
+              type="button"
+              data-testid="mobile-sticky-reprocess-btn"
+              onClick={() => onStartVideoProcess('auto')}
+              className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-3 text-xs font-semibold text-[var(--ink-on-accent)]"
+            >
+              <Play className="h-4 w-4" aria-hidden="true" />
+              <span>Terapkan &amp; Ekspor Ulang</span>
+            </button>
+            {activeExportUrl && activeExportName && (
+              <button
+                type="button"
+                data-testid="mobile-sticky-download-btn"
+                onClick={() => triggerObjectUrlDownload(activeExportUrl, activeExportName)}
+                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 text-xs font-semibold text-[var(--text-secondary)]"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Lama</span>
+              </button>
+            )}
+          </>
+        ) : activeExportUrl && activeExportName && activeExportBlob && activeExportMime ? (
           <>
             <button
               type="button"

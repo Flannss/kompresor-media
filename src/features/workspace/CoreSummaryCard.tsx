@@ -25,6 +25,7 @@ export interface CoreSummaryCardProps {
   needsFullResExport?: boolean;
   videoEdit: VideoEditState;
   videoProcessResult: VideoProcessResult | null;
+  videoNeedsReprocess?: boolean;
   compactOnDesktop?: boolean;
 }
 
@@ -37,6 +38,7 @@ export function CoreSummaryCard({
   needsFullResExport = false,
   videoEdit,
   videoProcessResult,
+  videoNeedsReprocess = false,
   compactOnDesktop = false,
 }: CoreSummaryCardProps) {
   const isImage = metadata.kind === 'image';
@@ -106,7 +108,9 @@ export function CoreSummaryCard({
 
   const activeModules = isImage
     ? (imageProcessResult?.activeModules ?? getActiveImageModuleLabels(imageEdit))
-    : (videoProcessResult?.activeModules ?? getActiveVideoModuleLabels(videoEdit));
+    : (!videoNeedsReprocess && videoProcessResult?.activeModules)
+      ? videoProcessResult.activeModules
+      : getActiveVideoModuleLabels(videoEdit);
 
   const elapsedSecText = isImage
     ? imageProcessResult
@@ -249,14 +253,27 @@ export function CoreSummaryCard({
       {!isImage && videoProcessResult && (
         <p
           data-testid="video-hd-proof-badge"
-          className="glass-inner-rim mt-3 max-w-full break-words rounded-xl border px-3 py-2 text-[10.5px] font-semibold leading-snug text-[var(--text-primary)] tabular-nums"
+          className={`glass-inner-rim mt-3 max-w-full break-words rounded-xl border px-3 py-2 text-[10.5px] font-semibold leading-snug tabular-nums ${
+            videoNeedsReprocess
+              ? 'border-[var(--status-warn-border)] text-[var(--text-secondary)]'
+              : 'text-[var(--text-primary)]'
+          }`}
         >
-          Hasil HD · {videoProcessResult.outputWidth}×{videoProcessResult.outputHeight}
+          {videoNeedsReprocess ? 'Hasil Sebelumnya' : 'Hasil HD'} · {videoProcessResult.outputWidth}×{videoProcessResult.outputHeight}
           {videoProcessResult.appliedFps ? ` · ${videoProcessResult.appliedFps} fps` : ''}
           {videoProcessResult.colorStandard ? ` · ${videoProcessResult.colorStandard}` : ''}
           {videoProcessResult.effectiveBitrateMbps !== undefined
             ? ` · ${videoProcessResult.effectiveBitrateMbps.toFixed(1).replace('.', ',')} Mbps`
             : ''}
+        </p>
+      )}
+
+      {!isImage && videoNeedsReprocess && videoProcessResult && (
+        <p
+          data-testid="video-stale-notice"
+          className="mt-2 rounded-xl border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-3 py-1.5 text-[10.5px] leading-relaxed text-[var(--status-warn-ink)]"
+        >
+          Pengaturan baru belum diterapkan ke file unduhan. Klik Terapkan &amp; Ekspor Ulang untuk memperbarui.
         </p>
       )}
 

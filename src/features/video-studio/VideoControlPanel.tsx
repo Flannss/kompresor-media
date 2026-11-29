@@ -104,6 +104,7 @@ export interface VideoExportDockProps {
   videoProcessResult: VideoProcessResult | null;
   processedVideoUrl: string | null;
   videoProcessError: string | null;
+  videoNeedsReprocess?: boolean;
   finishedBatchItems: ZipEntryInput[];
   batchStatusLabel?: string | null;
   onPrepareAllZipItems?: () => Promise<ZipEntryInput[]>;
@@ -127,6 +128,7 @@ export interface VideoControlPanelProps {
   videoProcessResult: VideoProcessResult | null;
   processedVideoUrl: string | null;
   videoProcessError: string | null;
+  videoNeedsReprocess?: boolean;
   capturedFrame: CapturedFrameInfo | null;
   finishedBatchItems: ZipEntryInput[];
   batchStatusLabel?: string | null;
@@ -246,7 +248,7 @@ function getStageLabel(progress: VideoProcessProgress | null): string {
       return 'Memproses video…';
     case 'muxing':
     case 'finalizing':
-      return 'Menyusun file MP4…';
+      return 'Menyusun file video…';
   }
 }
 
@@ -412,6 +414,7 @@ export function VideoExportDock({
   videoProcessResult,
   processedVideoUrl,
   videoProcessError,
+  videoNeedsReprocess = false,
   finishedBatchItems,
   batchStatusLabel = null,
   onPrepareAllZipItems,
@@ -532,21 +535,37 @@ export function VideoExportDock({
               exportedBytes={videoProcessResult.outputBytes}
               exportedFps={videoProcessResult.appliedFps ?? null}
               selectedPresetId={selectedPresetId}
+              needsVideoReprocess={videoNeedsReprocess}
               finishedBatchItems={finishedBatchItems}
               batchStatusLabel={batchStatusLabel}
               onPrepareAllZipItems={onPrepareAllZipItems}
             />
           )}
 
+          {videoProcessResult && videoNeedsReprocess && (
+            <p
+              data-testid="video-dock-stale-hint"
+              className="rounded-xl border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-3 py-1.5 text-[11px] leading-snug text-[var(--status-warn-ink)]"
+            >
+              Perubahan pengaturan belum dirender ke file unduhan.
+            </p>
+          )}
+
           <Button
-            variant={videoProcessResult ? 'secondary' : 'primary'}
+            variant={videoProcessResult && !videoNeedsReprocess ? 'secondary' : 'primary'}
             size="lg"
             data-testid="process-video-btn"
             onClick={onStartProcess}
             className="min-h-[44px] w-full rounded-full font-semibold"
           >
             <Play className="h-4 w-4" aria-hidden="true" />
-            <span>{videoProcessResult ? 'Proses Ulang Video HD' : 'Proses Video HD'}</span>
+            <span>
+              {videoNeedsReprocess && videoProcessResult
+                ? 'Terapkan & Ekspor Ulang'
+                : videoProcessResult
+                  ? 'Proses Ulang Video HD'
+                  : 'Proses Video HD'}
+            </span>
           </Button>
         </div>
       )}
@@ -568,6 +587,7 @@ export function VideoControlPanel({
   videoProcessResult,
   processedVideoUrl,
   videoProcessError,
+  videoNeedsReprocess = false,
   capturedFrame,
   finishedBatchItems,
   batchStatusLabel = null,
@@ -1990,6 +2010,7 @@ export function VideoControlPanel({
           videoProcessResult={videoProcessResult}
           processedVideoUrl={processedVideoUrl}
           videoProcessError={videoProcessError}
+          videoNeedsReprocess={videoNeedsReprocess}
           finishedBatchItems={finishedBatchItems}
           batchStatusLabel={batchStatusLabel}
           onPrepareAllZipItems={onPrepareAllZipItems}

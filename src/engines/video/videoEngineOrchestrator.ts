@@ -23,6 +23,137 @@ import {
   VideoFallbackRequiredError,
 } from './webCodecsVideoEngine';
 
+interface VerifiedMuxedOutput {
+  width: number;
+  height: number;
+  durationSec: number;
+  hasAudio: boolean;
+  measuredFps: number | null;
+  videoCodecLabel: string | null;
+}
+
+async function verifyMuxedContainerOutput(params: {
+  blob: Blob;
+  fallbackWidth: number;
+  fallbackHeight: number;
+  fallbackDuration: number;
+  muted: boolean;
+  requestedFpsCap: number | null;
+  mime: VideoOutputMime;
+  sourceHasAudioHint: boolean | null;
+}): Promise<VerifiedMuxedOutput> {
+  const {
+    blob,
+    fallbackWidth,
+    fallbackHeight,
+    fallbackDuration,
+    muted,
+    requestedFpsCap,
+    mime,
+    sourceHasAudioHint,
+  } = params;
+
+  // Step 1: Parse muxed container headers and packet timestamps with Mediabunny
+  let containerWidth: number | null = null;
+  let containerHeight: number | null = null;
+  let containerDuration: number | null = null;
+  let containerHasAudio: boolean | null = null;
+  let measuredFps: number | null = null;
+  let videoCodecLabel: string | null = null;
+
+  if (blob.size >= 32) {
+    let input: { dispose?: () => void } | null = null;
+    try {
+      const { ALL_FORMATS, BlobSource, Input } = await import('mediabunny');
+      const mbInput = new Input({
+        formats: ALL_FORMATS,
+        source: new BlobSource(blob),
+      });
+      input = mbInput;
+      const canRead = await mbInput.canRead().catch(() => false);
+      if (canRead) {
+        const [videoTrack, audioTracks, totalDur] = await Promise.all([
+          mbInput.getPrimaryVideoTrack().catch(() => null),
+          mbInput.getAudioTracks().catch(() => []),
+          mbInput.computeDuration().catch(() => 0),
+        ]);
+        if (videoTrack) {
+          const [dispW, dispH, codec, fpsMetrics] = await Promise.all([
+            videoTrack.getDisplayWidth().catch(() => 0),
+            videoTrack.getDisplayHeight().catch(() => 0),
+            videoTrack.getCodec().catch(() => null),
+            videoTrack.computeFrameRateMetrics({ targetPacketCount: 150 }).catch(() => null),
+          ]);
+          if (dispW > 0 && dispH > 0) {
+            containerWidth = dispW;
+            containerHeight = dispH;
+          }
+          if (codec) {
+            videoCodecLabel =
+              codec === 'avc'
+                ? 'H.264 BT.709'
+                : codec === 'vp9'
+                  ? 'VP9'
+                  : codec === 'vp8'
+                    ? 'VP8'
+                    : codec === 'hevc'
+                      ? 'HEVC'
+                      : codec === 'av1'
+                        ? 'AV1'
+                        : codec.toUpperCase();
+          }
+          const rawFps =
+            fpsMetrics?.underlyingFrameRate ??
+            fpsMetrics?.bestGuessFrameRate ??
+            fpsMetrics?.averageFrameRate ??
+            0;
+          if (Number.isFinite(rawFps) && rawFps > 0.5 && rawFps <= 240) {
+            measuredFps = Math.round(rawFps);
+          }
+        }
+        if (Number.isFinite(totalDur) && totalDur > 0) {
+          containerDuration = totalDur;
+        }
+        containerHasAudio = muted ? false : audioTracks.length > 0;
+      }
+    } catch {
+      // Fallback cleanly to HTMLVideoElement / AudioContext inspection below
+    } finally {
+      input?.dispose?.();
+    }
+  }
+
+  // Step 2: Cross-check visual dimensions/duration via HTMLVideoElement if container inspection didn't resolve them
+  const needVideoElCheck =
+    containerWidth === null || containerHeight === null || containerDuration === null;
+  const videoElStats = needVideoElCheck
+    ? await inspectOutputVideo(blob, fallbackWidth, fallbackHeight, fallbackDuration)
+    : {
+        width: containerWidth ?? fallbackWidth,
+        height: containerHeight ?? fallbackHeight,
+        durationSec: containerDuration ?? fallbackDuration,
+      };
+
+  // Step 3: Audio verification without blindly marking audio-less MKVs as having audio
+  let hasAudio: boolean;
+  if (muted || sourceHasAudioHint === false) {
+    hasAudio = false;
+  } else if (containerHasAudio !== null) {
+    hasAudio = containerHasAudio;
+  } else {
+    hasAudio = await checkHasDecodableAudio(blob, muted, mime);
+  }
+
+  return {
+    width: containerWidth ?? videoElStats.width,
+    height: containerHeight ?? videoElStats.height,
+    durationSec: containerDuration ?? videoElStats.durationSec,
+    hasAudio,
+    measuredFps: measuredFps ?? requestedFpsCap,
+    videoCodecLabel,
+  };
+}
+
 async function inspectOutputVideo(
   blob: Blob,
   fallbackWidth: number,
@@ -79,7 +210,7 @@ async function inspectOutputVideo(
 async function checkHasDecodableAudio(
   blob: Blob,
   muted: boolean,
-  mime: VideoOutputMime
+  _mime: VideoOutputMime
 ): Promise<boolean> {
   if (muted) {
     return false;
@@ -97,8 +228,8 @@ async function checkHasDecodableAudio(
     const audioBuf = await ctx.decodeAudioData(buffer);
     return audioBuf.duration > 0 && audioBuf.numberOfChannels > 0;
   } catch {
-    // MKV Opus/AAC may not always decode in Chrome AudioContext.decodeAudioData even with valid track
-    return mime === 'video/x-matroska';
+    // Only report true if Web Audio explicitly cannot inspect the container; unknown audio stays false
+    return false;
   } finally {
     await ctx.close().catch(() => {});
   }
@@ -277,15 +408,16 @@ export async function processVideo(
     }
   }
 
-  const [verifiedVideo, hasAudio] = await Promise.all([
-    inspectOutputVideo(
-      output.outputBlob,
-      output.outputWidth,
-      output.outputHeight,
-      output.durationSec
-    ),
-    checkHasDecodableAudio(output.outputBlob, isAudioMuted(request.edit), formatMeta.mime),
-  ]);
+  const verifiedVideo = await verifyMuxedContainerOutput({
+    blob: output.outputBlob,
+    fallbackWidth: output.outputWidth,
+    fallbackHeight: output.outputHeight,
+    fallbackDuration: output.durationSec,
+    muted: isAudioMuted(request.edit),
+    requestedFpsCap: request.edit.fpsCap,
+    mime: formatMeta.mime,
+    sourceHasAudioHint: request.sourceMetadata.hasAudioHint,
+  });
 
   const effectiveBitrateMbps = Number(
     ((output.outputBlob.size * 8) / Math.max(0.1, verifiedVideo.durationSec) / 1_000_000).toFixed(
@@ -293,7 +425,8 @@ export async function processVideo(
     )
   );
   const colorStandard =
-    request.edit.outputFormat === 'webm' ? 'VP9/VP8' : 'H.264 BT.709';
+    verifiedVideo.videoCodecLabel ??
+    (request.edit.outputFormat === 'webm' ? 'VP9/VP8' : 'H.264 BT.709');
 
   const result: VideoProcessResult = {
     requestId: request.requestId,
@@ -305,14 +438,14 @@ export async function processVideo(
     outputWidth: verifiedVideo.width,
     outputHeight: verifiedVideo.height,
     durationSec: verifiedVideo.durationSec,
-    hasAudio,
+    hasAudio: verifiedVideo.hasAudio,
     inputBytes: request.file.size,
     outputBytes: output.outputBlob.size,
     durationMs: performance.now() - t0,
     activeModules: getActiveVideoModuleLabels(request.edit),
     effectiveBitrateMbps,
     colorStandard,
-    appliedFps: request.edit.fpsCap,
+    appliedFps: verifiedVideo.measuredFps,
     ...(output.notice ? { notice: output.notice } : {}),
     ...(output.engineDetail ? { engineDetail: output.engineDetail } : {}),
   };

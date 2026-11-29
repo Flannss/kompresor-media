@@ -307,10 +307,24 @@ attribute vec2 aPos;
 attribute vec2 aUv;
 uniform vec2 uUvScale;
 uniform vec2 uUvOffset;
+uniform float uRotationDeg;
+uniform float uFlipH;
 varying vec2 vUv;
 void main() {
   gl_Position = vec4(aPos, 0.0, 1.0);
-  vUv = (aUv - 0.5) * uUvScale + 0.5 + uUvOffset;
+  vec2 p = (aUv - 0.5) * uUvScale + uUvOffset;
+  if (uFlipH > 0.5) {
+    p.x = -p.x;
+  }
+  vec2 rotP = p;
+  if (uRotationDeg > 45.0 && uRotationDeg < 135.0) {
+    rotP = vec2(p.y, -p.x);
+  } else if (uRotationDeg >= 135.0 && uRotationDeg < 225.0) {
+    rotP = vec2(-p.x, -p.y);
+  } else if (uRotationDeg >= 225.0 && uRotationDeg < 315.0) {
+    rotP = vec2(-p.y, p.x);
+  }
+  vUv = rotP + 0.5;
 }
 `;
 
@@ -388,6 +402,8 @@ interface WebGlPipelineHandle {
   uTexelSize: WebGLUniformLocation | null;
   uUvScale: WebGLUniformLocation | null;
   uUvOffset: WebGLUniformLocation | null;
+  uRotationDeg: WebGLUniformLocation | null;
+  uFlipH: WebGLUniformLocation | null;
 }
 
 function compileShader(
@@ -523,6 +539,8 @@ function createWebGlVideoPipeline(
     uTexelSize: gl.getUniformLocation(program, 'uTexelSize'),
     uUvScale: gl.getUniformLocation(program, 'uUvScale'),
     uUvOffset: gl.getUniformLocation(program, 'uUvOffset'),
+    uRotationDeg: gl.getUniformLocation(program, 'uRotationDeg'),
+    uFlipH: gl.getUniformLocation(program, 'uFlipH'),
   };
 }
 
@@ -624,9 +642,7 @@ function createGpuVideoFrameRenderer(params: {
   const visual = resolveGpuVisualParams(edit);
   const coverFit = edit.enhanceSuite.upscale1080.enabled && !edit.enhanceSuite.upscale1080.keepAspect;
 
-  let glHandle: WebGlPipelineHandle | null = useHardsub
-    ? null
-    : createWebGlVideoPipeline(width, height, visual);
+  let glHandle: WebGlPipelineHandle | null = createWebGlVideoPipeline(width, height, visual);
   let fallbackCanvas: OffscreenCanvas | HTMLCanvasElement | null = null;
   let fallbackCtx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null = null;
   let usedWebGl = false;
@@ -661,27 +677,55 @@ function createGpuVideoFrameRenderer(params: {
       usedWebGl && !used2dCanvas ? 'WebGL GPU' : glHandle ? 'WebGL GPU' : 'Canvas GPU',
 
     render: (sample, outTimestampSec, outDurationSec) => {
-      if (!useHardsub && glHandle && sample.rotation === 0 && !sample.flip) {
+      if (glHandle) {
         const vf = sample.toVideoFrame();
         try {
-          const { gl, canvas, uTexelSize, uUvScale, uUvOffset, tex } = glHandle;
+          const {
+            gl,
+            canvas,
+            uTexelSize,
+            uUvScale,
+            uUvOffset,
+            uRotationDeg,
+            uFlipH,
+            tex,
+          } = glHandle;
           const srcW = Math.max(1, sample.displayWidth || vf.displayWidth || vf.codedWidth);
           const srcH = Math.max(1, sample.displayHeight || vf.displayHeight || vf.codedHeight);
+          const rawW = Math.max(1, sample.squarePixelWidth || vf.displayWidth || vf.codedWidth);
+          const rawH = Math.max(1, sample.squarePixelHeight || vf.displayHeight || vf.codedHeight);
           const rect = computeDrawRect(srcW, srcH, width, height, coverFit);
           const uvScaleX = width / Math.max(1, rect.dw);
           const uvScaleY = height / Math.max(1, rect.dh);
 
           gl.bindTexture(gl.TEXTURE_2D, tex);
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, vf);
-          if (uTexelSize) gl.uniform2f(uTexelSize, 1 / srcW, 1 / srcH);
+          if (uTexelSize) gl.uniform2f(uTexelSize, 1 / rawW, 1 / rawH);
           if (uUvScale) gl.uniform2f(uUvScale, uvScaleX, uvScaleY);
           if (uUvOffset) gl.uniform2f(uUvOffset, 0, 0);
+          if (uRotationDeg) gl.uniform1f(uRotationDeg, ((sample.rotation % 360) + 360) % 360);
+          if (uFlipH) gl.uniform1f(uFlipH, sample.flip ? 1 : 0);
 
           gl.clearColor(0, 0, 0, 1);
           gl.clear(gl.COLOR_BUFFER_BIT);
           gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
           usedWebGl = true;
+
+          if (useHardsub) {
+            const active = findActiveCuesAtTime(cues, outTimestampSec);
+            if (active.length > 0) {
+              const { canvas: outCanvas, ctx } = ensure2dContext();
+              ctx.drawImage(canvas, 0, 0, width, height);
+              drawHardsubCuesOnCanvas(ctx, width, height, active, edit.subtitle.size, edit.subtitle.position);
+              return new VideoSampleCtor(outCanvas, {
+                timestamp: outTimestampSec,
+                duration: outDurationSec,
+                colorSpace: BT709_COLOR_SPACE,
+              });
+            }
+          }
+
           return new VideoSampleCtor(canvas, {
             timestamp: outTimestampSec,
             duration: outDurationSec,
@@ -910,7 +954,10 @@ export async function runWebCodecsVideoTranscode(
     }
 
     const muted = isAudioMuted(edit);
-    const audioBitrateBps = Math.min(160_000, Math.max(96_000, getEffectiveAudioBitrateKbps(edit) * 1000));
+    const audioBitrateBps = Math.min(
+      320_000,
+      Math.max(64_000, getEffectiveAudioBitrateKbps(edit) * 1000)
+    );
     const audioQuality = new Quality({
       bitrate: audioBitrateBps,
       bitrateMode: 'variable',

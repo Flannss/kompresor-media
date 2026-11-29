@@ -280,25 +280,27 @@ export function isLongFormVideoCandidate(
  * and output size estimation.
  */
 export function resolveEffectiveVideoBitrateBps(edit: VideoEditState): number {
-  switch (edit.presetId) {
-    case 'whatsapp-hd':
-      return 6_200_000;
-    case 'whatsapp-status':
-      return 4_600_000;
-    case 'instagram-story':
-      return 7_000_000;
-    case 'tiktok-hd':
-      return 7_500_000;
-    case 'vlog-hd':
-      return 8_500_000;
-    case 'web-light':
-    case 'whatsapp-fast':
-      return 2_200_000;
-    case 'long-video':
-      return edit.targetBitrateBps || 4_200_000;
-    default:
-      return edit.targetBitrateBps;
+  const fallbackByPreset =
+    edit.presetId === 'web-light' || edit.presetId === 'whatsapp-fast'
+      ? 2_200_000
+      : edit.presetId === 'long-video'
+        ? 4_200_000
+        : edit.presetId === 'whatsapp-status'
+          ? 4_500_000
+          : edit.presetId === 'whatsapp-hd'
+            ? 7_000_000
+            : edit.presetId === 'instagram-story'
+              ? 7_500_000
+              : edit.presetId === 'tiktok-hd'
+                ? 8_000_000
+                : edit.presetId === 'vlog-hd'
+                  ? 8_500_000
+                  : 4_800_000;
+  const baseBps = edit.targetBitrateBps > 0 ? edit.targetBitrateBps : fallbackByPreset;
+  if (!edit.compressEnabled) {
+    return Math.max(baseBps, edit.targetResolution === '2k' ? 16_000_000 : 12_000_000);
   }
+  return baseBps;
 }
 
 /**

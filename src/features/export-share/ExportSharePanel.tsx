@@ -29,6 +29,7 @@ export interface ExportSharePanelProps {
   finishedBatchItems?: ZipEntryInput[];
   batchStatusLabel?: string | null;
   needsFullResPreparation?: boolean;
+  needsVideoReprocess?: boolean;
   onPrepareFullResExport?: () => Promise<{
     blob: Blob;
     url: string;
@@ -57,6 +58,7 @@ export function ExportSharePanel({
   finishedBatchItems = [],
   batchStatusLabel = null,
   needsFullResPreparation = false,
+  needsVideoReprocess = false,
   onPrepareFullResExport,
   onPrepareAllZipItems,
   disabled = false,
@@ -216,24 +218,38 @@ export function ExportSharePanel({
           : 'Simpan Foto'
       : isProcessing
         ? 'Memproses HD…'
-        : 'Simpan Video HD';
+        : needsVideoReprocess
+          ? 'Unduh File Sebelumnya'
+          : 'Simpan Video HD';
+
+  const formatVideoMimeShort = (mime: string): string => {
+    if (mime === 'video/x-matroska') return 'MKV';
+    if (mime === 'video/quicktime') return 'MOV';
+    if (mime === 'video/webm') return 'WebM';
+    if (mime === 'video/mp4') return 'MP4';
+    return mime.replace('video/', '').toUpperCase();
+  };
 
   const formatShort =
     outputMime && outputMime.startsWith('image/')
       ? formatOutputMimeShort(outputMime as 'image/jpeg' | 'image/webp' | 'image/png' | 'image/avif')
-      : outputMime?.replace('video/', '').toUpperCase() ?? null;
+      : outputMime
+        ? formatVideoMimeShort(outputMime)
+        : null;
 
   const helperSpec = activeHelperPlatform ? PLATFORM_SHARE_META[activeHelperPlatform] : null;
 
   return (
     <div className="flex flex-col gap-3 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] sm:gap-2.5 lg:gap-2 sm:pb-0">
       <Button
-        variant="primary"
+        variant={mediaKind === 'video' && needsVideoReprocess ? 'secondary' : 'primary'}
         size="lg"
         data-testid={mediaKind === 'image' ? 'download-photo-btn' : 'download-video-btn'}
         disabled={!canExport}
         onClick={() => void handleDownload()}
-        className="min-h-[48px] w-full max-w-full overflow-hidden rounded-full font-semibold sm:min-h-[46px] lg:min-h-[44px]"
+        className={`min-h-[48px] w-full max-w-full overflow-hidden rounded-full font-semibold sm:min-h-[46px] lg:min-h-[44px] ${
+          mediaKind === 'video' && needsVideoReprocess ? 'glass-inner-rim' : ''
+        }`}
       >
         <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
         <span className="truncate">{downloadLabel}</span>

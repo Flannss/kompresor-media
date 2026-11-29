@@ -23,8 +23,18 @@ const htmlCanvasAdapter: CanvasAdapter<HTMLCanvasElement> = {
             reject(new Error('Browser gagal menyimpan hasil konversi foto.'));
             return;
           }
-          if (format === 'image/avif' && blob.type !== 'image/avif') {
-            reject(new Error('Browser tidak mendukung penyandian AVIF secara native.'));
+          if (blob.type && blob.type !== format) {
+            if (format === 'image/avif') {
+              reject(new Error('Browser tidak mendukung penyandian AVIF secara native.'));
+              return;
+            }
+            if (format === 'image/webp') {
+              reject(
+                new Error('Browser tidak mendukung penyandian WebP secara native. Pilih JPG atau PNG.')
+              );
+              return;
+            }
+            reject(new Error(`Browser tidak mendukung penyandian format ${format} secara native.`));
             return;
           }
           resolve(blob);
@@ -75,10 +85,10 @@ export async function runMainThreadImageFallback(
       outputBlob: out.blob,
       outputFileName: buildExportFileName(
         request.file.name,
-        request.edit.outputFormat,
+        (out.blob.type as typeof request.edit.outputFormat) || request.edit.outputFormat,
         request.edit.targetResolution
       ),
-      outputMime: request.edit.outputFormat,
+      outputMime: (out.blob.type as typeof request.edit.outputFormat) || request.edit.outputFormat,
       outputWidth: out.width,
       outputHeight: out.height,
       inputBytes: request.file.size,

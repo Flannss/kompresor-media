@@ -315,8 +315,8 @@ export async function runMediaRecorderVideoTranscode(
     combinedStream = new MediaStream(tracks);
     const videoBitsPerSecond = resolveHardwareVideoBitrateBps(edit);
     const audioBitsPerSecond = Math.min(
-      160_000,
-      Math.max(96_000, getEffectiveAudioBitrateKbps(edit) * 1000)
+      320_000,
+      Math.max(64_000, getEffectiveAudioBitrateKbps(edit) * 1000)
     );
 
     try {

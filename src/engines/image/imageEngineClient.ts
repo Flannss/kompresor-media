@@ -125,19 +125,17 @@ function sendWorkerMessage(
   });
 }
 
-export async function probeAvifEncodeSupport(): Promise<boolean> {
-  if (cachedAvifSupport !== null) {
-    return cachedAvifSupport;
-  }
+let cachedWebpSupport: boolean | null = null;
+
+async function probeImageEncodeFormat(mime: 'image/avif' | 'image/webp'): Promise<boolean> {
   try {
     if (typeof OffscreenCanvas !== 'undefined') {
       const c = new OffscreenCanvas(4, 4);
       try {
         const ctx = c.getContext('2d');
         ctx?.fillRect(0, 0, 4, 4);
-        const blob = await c.convertToBlob({ type: 'image/avif', quality: 0.8 });
-        cachedAvifSupport = blob.type === 'image/avif' && blob.size > 0;
-        return cachedAvifSupport;
+        const blob = await c.convertToBlob({ type: mime, quality: 0.8 });
+        return blob.type === mime && blob.size > 0;
       } finally {
         releaseCanvasSurface(c);
       }
@@ -147,25 +145,37 @@ export async function probeAvifEncodeSupport(): Promise<boolean> {
       canvas.width = 4;
       canvas.height = 4;
       try {
-        const supported = await new Promise<boolean>((resolve) => {
+        return await new Promise<boolean>((resolve) => {
           canvas.toBlob(
-            (b) => resolve(Boolean(b && b.type === 'image/avif' && b.size > 0)),
-            'image/avif',
+            (b) => resolve(Boolean(b && b.type === mime && b.size > 0)),
+            mime,
             0.8
           );
         });
-        cachedAvifSupport = supported;
-        return supported;
       } finally {
         releaseCanvasSurface(canvas);
       }
     }
   } catch {
-    cachedAvifSupport = false;
     return false;
   }
-  cachedAvifSupport = false;
   return false;
+}
+
+export async function probeAvifEncodeSupport(): Promise<boolean> {
+  if (cachedAvifSupport !== null) {
+    return cachedAvifSupport;
+  }
+  cachedAvifSupport = await probeImageEncodeFormat('image/avif');
+  return cachedAvifSupport;
+}
+
+export async function probeWebpEncodeSupport(): Promise<boolean> {
+  if (cachedWebpSupport !== null) {
+    return cachedWebpSupport;
+  }
+  cachedWebpSupport = await probeImageEncodeFormat('image/webp');
+  return cachedWebpSupport;
 }
 
 export async function processImage(

@@ -92,8 +92,14 @@ const offscreenAdapter: CanvasAdapter<OffscreenCanvas> = {
       type: format,
       ...(quality === undefined ? {} : { quality }),
     });
-    if (format === 'image/avif' && blob.type !== 'image/avif') {
-      throw new Error('Browser tidak mendukung penyandian AVIF secara native.');
+    if (blob.type && blob.type !== format) {
+      if (format === 'image/avif') {
+        throw new Error('Browser tidak mendukung penyandian AVIF secara native.');
+      }
+      if (format === 'image/webp') {
+        throw new Error('Browser tidak mendukung penyandian WebP secara native. Pilih JPG atau PNG.');
+      }
+      throw new Error(`Browser tidak mendukung penyandian format ${format} secara native.`);
     }
     return blob;
   },
@@ -185,7 +191,7 @@ workerScope.onmessage = async (event: MessageEvent<ImageWorkerRequest>) => {
         ok: true,
         fallbackRequired: false,
         outputBuffer,
-        outputMime: payload.edit.outputFormat,
+        outputMime: (out.blob.type as ImageOutputFormat) || payload.edit.outputFormat,
         outputWidth: out.width,
         outputHeight: out.height,
         durationMs,
